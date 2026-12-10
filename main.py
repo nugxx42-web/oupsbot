@@ -1214,7 +1214,7 @@ async def anti_spam_system(message):
 
         try:
             await message.delete()
-            await warn("les liens ne sont pas autorisés ici ! 🔗")
+            await warn("les liens ne sont pas autorisés ici !")
 
         except discord.Forbidden:
             print("ANTI-LINK : permission de suppression manquante.")
@@ -1237,7 +1237,7 @@ async def anti_spam_system(message):
 
         try:
             await message.delete()
-            await warn("la publicité est interdite sur ce serveur ! 🚫")
+            await warn("la publicité est interdite sur ce serveur !")
 
         except discord.Forbidden:
             print("ANTI-PUB : permission de suppression manquante.")
@@ -1275,7 +1275,7 @@ async def anti_spam_system(message):
         try:
             await message.delete()
 
-            await warn("calme-toi sur le spam ! 🛑")
+            await warn("calme-toi sur le spam !")
 
             print(
                 f"ANTI-SPAM : {member} a spammé dans #{channel.name}"
