@@ -1,9 +1,11 @@
 import os
+import time
 import discord
 import json
 import re
 from datetime import timedelta
 from discord.ext import commands
+from collections import defaultdict, deque
 from io import BytesIO
 from pathlib import Path
 from datetime import datetime
@@ -1118,6 +1120,151 @@ async def on_raw_reaction_add(payload):
 
     except discord.HTTPException as error:
         print(f"Erreur de vérification : {error}")
+
+
+
+# ==================================================
+# ANTI-SPAM / ANTI-LIENS / ANTI-PUBLICITE
+# ==================================================
+
+SPAM_LIMIT = 5
+SPAM_TIME = 10
+WARNING_COOLDOWN = 5
+
+# Historique des messages par membre et salon
+message_history = defaultdict(deque)
+
+# Dernier avertissement envoyé
+last_warning = {}
+
+# Détection des liens
+LINK_PATTERN = re.compile(
+    r"(https?://\S+|www\.\S+|discord\.gg/\S+|discord(?:app)?\.com/invite/\S+)",
+    re.IGNORECASE
+)
+
+# Expressions publicitaires
+AD_PATTERNS = [
+    "rejoins mon serveur",
+    "venez sur mon serveur",
+    "rejoignez mon serveur",
+    "serveur discord",
+    "code promo",
+    "clique sur mon lien",
+    "abonne-toi",
+    "abonnez-vous",
+    "mp moi pour",
+    "promotion exclusive"
+]
+
+
+@bot.listen("on_message")
+async def anti_spam_system(message):
+
+    # Ignorer les bots et les messages privés
+    if message.author.bot or message.guild is None:
+        return
+
+    member = message.author
+
+    # Ignorer le staff
+    if is_staff(member):
+        return
+
+    channel = message.channel
+    content = message.content.lower().strip()
+
+    # Fonction pour avertir un membre
+    async def warn_member(text):
+
+        now = time.monotonic()
+        key = (message.guild.id, member.id)
+
+        if now - last_warning.get(key, 0) < WARNING_COOLDOWN:
+            return
+
+        last_warning[key] = now
+
+        await channel.send(
+            f"⚠️ {member.mention} {text}"
+        )
+
+    # ==========================================
+    # DETECTION DES LIENS ET PUBLICITES
+    # ==========================================
+
+    has_link = bool(LINK_PATTERN.search(content))
+
+    has_ad = any(
+        phrase in content
+        for phrase in AD_PATTERNS
+    )
+
+    if has_link or has_ad:
+
+        try:
+            await message.delete()
+
+            if has_link:
+                await warn_member(
+                    "les liens ne sont pas autorisés ici !"
+                )
+
+            else:
+                await warn_member(
+                    "la publicité n'est pas autorisée ici !"
+                )
+
+        except discord.Forbidden:
+            print("Permission manquante pour supprimer un message.")
+
+        except discord.HTTPException as error:
+            print(f"Erreur anti-publicité : {error}")
+
+        return
+
+    # ==========================================
+    # DETECTION DU SPAM
+    # ==========================================
+
+    now = time.monotonic()
+
+    key = (message.guild.id, channel.id, member.id)
+
+    history = message_history[key]
+
+    # Supprimer les anciens messages de l'historique
+    while history and now - history[0][0] > SPAM_TIME:
+        history.popleft()
+
+    # Ajouter le nouveau message
+    history.append((now, content))
+
+    # Compter les messages identiques
+    identical_messages = sum(
+        1 for timestamp, previous_content in history
+        if previous_content == content
+    )
+
+    # Plus de 5 messages en 10 secondes
+    # OU plus de 5 messages identiques
+    if len(history) > SPAM_LIMIT or identical_messages > SPAM_LIMIT:
+
+        try:
+            await message.delete()
+
+            await warn_member(
+                "stfu bro"
+            )
+
+        except discord.Forbidden:
+            print("Permission manquante pour supprimer le spam.")
+
+        except discord.HTTPException as error:
+            print(f"Erreur anti-spam : {error}")
+
+
+
 
 
 # ==================================================
