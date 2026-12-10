@@ -1123,61 +1123,77 @@ async def on_raw_reaction_add(payload):
 
 
 
+
 # ==================================================
-# ANTI-SPAM / ANTI-LIENS / ANTI-PUBLICITE
+# ANTI-SPAM / ANTI-LIENS / ANTI-PUBLICITE V2
 # ==================================================
+
+import time
+from collections import defaultdict, deque
 
 SPAM_LIMIT = 5
 SPAM_TIME = 10
-WARNING_COOLDOWN = 5
+WARNING_COOLDOWN = 3
 
-# Historique des messages par membre et salon
 message_history = defaultdict(deque)
-
-# Dernier avertissement envoyé
 last_warning = {}
 
-# Détection des liens
+# Détecte les liens, même dans du Markdown
 LINK_PATTERN = re.compile(
-    r"(https?://\S+|www\.\S+|discord\.gg/\S+|discord(?:app)?\.com/invite/\S+)",
-    re.IGNORECASE
+    r"""(?ix)
+    https?://[^\s<>()]+
+    | www\.[^\s<>()]+
+    | discord\.gg/[^\s<>()]+
+    | discord(?:app)?\.com/invite/[^\s<>()]+
+    """
 )
 
-# Expressions publicitaires
-AD_PATTERNS = [
+AD_KEYWORDS = [
     "rejoins mon serveur",
-    "venez sur mon serveur",
     "rejoignez mon serveur",
+    "venez sur mon serveur",
+    "mon serveur discord",
     "serveur discord",
-    "code promo",
-    "clique sur mon lien",
+    "pub pour mon serveur",
+    "faites un tour sur",
     "abonne-toi",
     "abonnez-vous",
-    "mp moi pour",
-    "promotion exclusive"
+    "code promo",
+    "promotion exclusive",
+    "recrutement discord",
+    "recherche des membres",
+    "venez nombreux",
+    "mp moi pour rejoindre"
 ]
 
 
 @bot.listen("on_message")
 async def anti_spam_system(message):
 
-    # Ignorer les bots et les messages privés
-    if message.author.bot or message.guild is None:
+    if message.guild is None or message.author.bot:
         return
 
     member = message.author
+    channel = message.channel
+    content = message.content.strip()
+    lower_content = content.lower()
 
     # Ignorer le staff
     if is_staff(member):
         return
 
-    channel = message.channel
-    content = message.content.lower().strip()
+    # Ignorer les commandes du bot
+    if lower_content.startswith("+"):
+        return
 
-    # Fonction pour avertir un membre
-    async def warn_member(text):
+    now = time.monotonic()
 
-        now = time.monotonic()
+    # ==========================================
+    # FONCTION AVERTISSEMENT
+    # ==========================================
+
+    async def warn(text):
+
         key = (message.guild.id, member.id)
 
         if now - last_warning.get(key, 0) < WARNING_COOLDOWN:
@@ -1186,82 +1202,91 @@ async def anti_spam_system(message):
         last_warning[key] = now
 
         await channel.send(
-            f"⚠️ {member.mention} {text}"
+            f"⚠️ {member.mention} {text}",
+            delete_after=5
         )
 
     # ==========================================
-    # DETECTION DES LIENS ET PUBLICITES
+    # DETECTION DES LIENS
     # ==========================================
 
-    has_link = bool(LINK_PATTERN.search(content))
-
-    has_ad = any(
-        phrase in content
-        for phrase in AD_PATTERNS
-    )
-
-    if has_link or has_ad:
+    if LINK_PATTERN.search(content):
 
         try:
             await message.delete()
-
-            if has_link:
-                await warn_member(
-                    "les liens ne sont pas autorisés ici !"
-                )
-
-            else:
-                await warn_member(
-                    "la publicité n'est pas autorisée ici !"
-                )
+            await warn("les liens ne sont pas autorisés ici ! 🔗")
 
         except discord.Forbidden:
-            print("Permission manquante pour supprimer un message.")
+            print("ANTI-LINK : permission de suppression manquante.")
 
         except discord.HTTPException as error:
-            print(f"Erreur anti-publicité : {error}")
+            print(f"ANTI-LINK : {error}")
 
         return
 
     # ==========================================
-    # DETECTION DU SPAM
+    # DETECTION PUBLICITE
     # ==========================================
 
-    now = time.monotonic()
+    is_ad = any(
+        keyword in lower_content
+        for keyword in AD_KEYWORDS
+    )
+
+    if is_ad:
+
+        try:
+            await message.delete()
+            await warn("la publicité est interdite sur ce serveur ! 🚫")
+
+        except discord.Forbidden:
+            print("ANTI-PUB : permission de suppression manquante.")
+
+        except discord.HTTPException as error:
+            print(f"ANTI-PUB : {error}")
+
+        return
+
+    # ==========================================
+    # DETECTION SPAM
+    # ==========================================
 
     key = (message.guild.id, channel.id, member.id)
 
     history = message_history[key]
 
-    # Supprimer les anciens messages de l'historique
+    # Nettoyer les anciens messages
     while history and now - history[0][0] > SPAM_TIME:
         history.popleft()
 
-    # Ajouter le nouveau message
-    history.append((now, content))
+    # Ajouter le message
+    history.append((now, lower_content))
 
     # Compter les messages identiques
-    identical_messages = sum(
-        1 for timestamp, previous_content in history
-        if previous_content == content
+    identical = sum(
+        1 for timestamp, previous in history
+        if previous == lower_content
     )
 
     # Plus de 5 messages en 10 secondes
-    # OU plus de 5 messages identiques
-    if len(history) > SPAM_LIMIT or identical_messages > SPAM_LIMIT:
+    # Ou plus de 5 messages identiques
+    if len(history) > SPAM_LIMIT or identical > SPAM_LIMIT:
 
         try:
             await message.delete()
 
-            await warn_member(
-                "stfu bro"
+            await warn("calme-toi sur le spam ! 🛑")
+
+            print(
+                f"ANTI-SPAM : {member} a spammé dans #{channel.name}"
             )
 
         except discord.Forbidden:
-            print("Permission manquante pour supprimer le spam.")
+            print("ANTI-SPAM : permission de suppression manquante.")
 
         except discord.HTTPException as error:
-            print(f"Erreur anti-spam : {error}")
+            print(f"ANTI-SPAM : {error}")
+
 
 
 
